@@ -1,10 +1,13 @@
-// liquidGlass.js — WebGL2 refracting glass, no libraries (ES module)
-// opsi: rimWidth, bend, dispersion, zoom, highlight, image (url), imageOffsetY (px), clipToGlass, viewportAligned, imagePositionY
+// liquidGlass.js — Self-contained WebGL2 refracting glass, zero external libraries.
+// API: createLiquidGlass(areaEl, options) -> { set(options), refresh(), destroy() }
 
-const MAX = 4;
+const MAX = 12;
 
-const FALLBACK =
+const FALLBACK_CSS =
   '[data-glass]{background:rgba(255,255,255,.08)!important;-webkit-backdrop-filter:blur(18px) saturate(1.6)!important;backdrop-filter:blur(18px) saturate(1.6)!important;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)!important}';
+
+const ACTIVE_CSS =
+  '[data-glass]{background:transparent!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:none!important;border-color:transparent!important}';
 
 export function createLiquidGlass(area, opts) {
   const o = Object.assign(
@@ -16,7 +19,7 @@ export function createLiquidGlass(area, opts) {
       highlight: 0.9,
       image: null,
       imageOffsetY: 0,
-      imagePositionY: 0.2,
+      imagePositionY: 0.5,
       viewportAligned: false,
       clipToGlass: false,
     },
@@ -59,12 +62,11 @@ export function createLiquidGlass(area, opts) {
   };
 
   if (!gl) {
-    st.textContent = FALLBACK;
+    st.textContent = FALLBACK_CSS;
     return noop;
   }
 
-  st.textContent =
-    '[data-glass]{background:transparent!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:none!important;border-color:transparent!important}';
+  st.textContent = ACTIVE_CSS;
   canvas.style.cssText =
     'position:absolute;inset:0;width:100%;height:100%;z-index:-1;pointer-events:none;display:block';
   area.prepend(canvas);
@@ -104,14 +106,22 @@ vec3 bg(vec2 p) {
     return texture(uTex, u).rgb;
   }
 
-  // Smooth drifting monochrome cosmic glow (no vertical/horizontal grid lines)
-  vec2 u = p / 520.0;
-  float t = uTime * 0.14;
-  float g = sin(u.x * 1.9 + t * 2.0) * sin(u.y * 1.5 - t * 1.6)
-          + 0.8 * sin(u.x * 0.9 - u.y * 1.3 + t * 1.2)
-          + 0.6 * sin(u.y * 2.3 + u.x * 0.7 - t);
-  g = smoothstep(-0.3, 1.9, g);
-  return vec3(0.035 + g * g * 0.34, 0.045 + g * g * 0.38, 0.072 + g * g * 0.46);
+  // Animated soft-colour glow when no image or canvas source is set
+  vec2 uv = p / max(uRes, vec2(1.0));
+  float t = uTime * 0.25;
+  vec2 c1 = vec2(0.28 + 0.18 * sin(t * 0.9), 0.35 + 0.16 * cos(t * 0.7));
+  vec2 c2 = vec2(0.72 + 0.16 * cos(t * 0.8), 0.60 + 0.18 * sin(t * 1.1));
+  vec2 c3 = vec2(0.50 + 0.22 * sin(t * 0.6 + 2.0), 0.50 + 0.20 * cos(t * 0.5 + 1.0));
+
+  float g1 = exp(-dot(uv - c1, uv - c1) * 7.5);
+  float g2 = exp(-dot(uv - c2, uv - c2) * 7.5);
+  float g3 = exp(-dot(uv - c3, uv - c3) * 6.0);
+
+  vec3 glow = vec3(0.03, 0.04, 0.07);
+  glow += vec3(0.14, 0.36, 0.92) * g1 * 0.85;
+  glow += vec3(0.48, 0.22, 0.88) * g2 * 0.75;
+  glow += vec3(0.08, 0.68, 0.82) * g3 * 0.65;
+  return clamp(glow, 0.0, 1.0);
 }
 
 float sdr(vec2 p, vec2 c, vec2 h, float r) {
@@ -119,15 +129,15 @@ float sdr(vec2 p, vec2 c, vec2 h, float r) {
   return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
 }
 
-vec3 shadeGlassShape(vec2 p, vec4 R, float rad, bool isInner, vec3 underCol) {
+vec3 shadeGlass(vec2 p, vec4 R, float rad, float d, bool isInner, bool hasParent) {
   vec2 c = R.xy;
-  float d = sdr(p, c, R.zw, rad);
+  float rim = isInner ? min(uRim, min(R.z, R.w) * 1.35) : min(uRim, min(R.z, R.w) * 1.85);
   float di = max(-d, 0.0);
-  float rim = isInner ? min(uRim, min(R.z, R.w) * 1.35) : uRim;
   float t = clamp(di / max(rim, 0.001), 0.0, 1.0);
   float u1 = 1.0 - t;
   float m = 1.0 - sqrt(max(1.0 - u1 * u1, 0.0));
 
+  // Rounder SDF copy for smooth corner bending gradients
   float r2 = min(rad + rim * 0.4, min(R.z, R.w));
   vec2 e = vec2(1.5, 0.0);
   vec2 n = vec2(
@@ -136,59 +146,59 @@ vec3 shadeGlassShape(vec2 p, vec4 R, float rad, bool isInner, vec3 underCol) {
   );
   n /= (length(n) + 1e-5);
 
-  float zoomAmt = isInner ? (uZoom + 0.03) : uZoom;
-  float bendAmt = isInner ? (uBend * 1.15) : uBend;
+  float zoomAmt = isInner ? (uZoom + 0.04) : uZoom;
+  float bendAmt = isInner ? (uBend * 1.1) : uBend;
   vec2 lp = (p - c) / zoomAmt;
   vec2 off = -n * m * rim * bendAmt;
 
+  // RGB chromatic dispersion
   vec3 col = vec3(
     bg(c + lp + off * (1.0 - uDisp)).r,
     bg(c + lp + off).g,
     bg(c + lp + off * (1.0 + uDisp)).b
   );
 
-  // If nested active pill, subtly blend with refracted base + bright crystal lift
-  if (isInner) {
-    col = mix(underCol, col, 0.65) + vec3(0.08, 0.10, 0.14);
-  }
-
-  col = col * 0.92 + 0.03;
+  // Tame bright spots inside glass so text stays legible
   col -= max(col - 0.58, 0.0) * 0.7;
 
+  // Thin directional specular highlight on rim facing pointer + fainter opposite edge
   vec2 ld = (uLight - c) / (length(uLight - c) + 1e-5);
-  float line = 1.0 - smoothstep(0.0, 2.5, di);
-  float rimStrength = isInner ? (uHi * 1.15) : uHi;
-  float hl = line * (pow(max(dot(n, ld), 0.0), 5.0) + 0.3 * pow(max(dot(n, -ld), 0.0), 5.0)) * rimStrength;
-  hl += m * m * 0.06 * max(dot(n, ld), 0.0);
-  if (isInner) {
-    hl += line * 0.18;
+  float line = 1.0 - smoothstep(0.0, 1.8, di);
+  float hl = line * (pow(max(dot(n, ld), 0.0), 5.0) + 0.3 * pow(max(dot(n, -ld), 0.0), 5.0)) * uHi;
+
+  // Subtle crisp edge contour only when nested inside another glass bar so it separates cleanly without haze
+  if (isInner && hasParent) {
+    hl += line * 0.14;
   }
-  col = clamp(col + hl, 0.0, 1.0);
-  return col;
+
+  return clamp(col + hl, 0.0, 1.0);
 }
 
 void main() {
   vec2 p = vec2(gl_FragCoord.x / uDpr, uRes.y - gl_FragCoord.y / uDpr);
 
-  float sh = 0.0;
+  float outerShadow = 0.0;
   float anyGlass = 0.0;
   for (int i = 0; i < ${MAX}; i++) {
     if (i >= uN) break;
     vec4 R = uRect[i];
     float rad = clamp(uRad[i], 0.0, min(R.z, R.w));
     float d = sdr(p, R.xy, R.zw, rad);
-    anyGlass = max(anyGlass, clamp(0.5 - d, 0.0, 1.0));
-    if (i == 0) {
-      sh = max(sh, 1.0 - smoothstep(-6.0, 26.0, sdr(p - vec2(0.0, 10.0), R.xy, R.zw, rad)));
+    float mask = smoothstep(0.5, -0.5, d);
+    anyGlass = max(anyGlass, mask);
+
+    // Shadow only for primary shapes (avoid double dark halo from nested active pill outside nav)
+    if (i == 0 || sdr(R.xy, uRect[0].xy, uRect[0].zw, clamp(uRad[0], 0.0, min(uRect[0].z, uRect[0].w))) >= 0.0) {
+      float sd = sdr(p - vec2(0.0, 10.0), R.xy, R.zw, rad);
+      outerShadow = max(outerShadow, 1.0 - smoothstep(-6.0, 26.0, sd));
     }
   }
 
-  vec3 base = (uClip > 0.5) ? vec3(0.0) : bg(p) * (1.0 - 0.55 * sh);
+  vec3 base = (uClip > 0.5) ? vec3(0.0) : bg(p) * (1.0 - 0.55 * outerShadow);
 
   if (anyGlass < 0.001) {
     if (uClip > 0.5) {
-      float shadowA = sh * 0.42;
-      o = vec4(0.0, 0.0, 0.0, shadowA);
+      o = vec4(0.0, 0.0, 0.0, outerShadow * 0.42);
       return;
     }
     o = vec4(base, 1.0);
@@ -203,16 +213,26 @@ void main() {
     vec4 R = uRect[i];
     float rad = clamp(uRad[i], 0.0, min(R.z, R.w));
     float d = sdr(p, R.xy, R.zw, rad);
-    float mask = clamp(0.5 - d, 0.0, 1.0);
+    float mask = smoothstep(0.5, -0.5, d);
+    bool isInner = (i > 0) && (uN > 1);
+    bool insideFirst = isInner && (sdr(R.xy, uRect[0].xy, uRect[0].zw, clamp(uRad[0], 0.0, min(uRect[0].z, uRect[0].w))) < 0.0);
+
+    // Subtle elevation shadow onto parent glass bar beneath nested active pill
+    if (insideFirst) {
+      float innerSd = sdr(p - vec2(0.0, 3.0), R.xy, R.zw, rad);
+      float innerSh = (1.0 - smoothstep(-2.0, 10.0, innerSd)) * (1.0 - mask);
+      accum *= (1.0 - 0.16 * innerSh);
+    }
+
     if (mask > 0.001) {
-      vec3 glassCol = shadeGlassShape(p, R, rad, i > 0, accum);
+      vec3 glassCol = shadeGlass(p, R, rad, d, isInner, insideFirst);
       accum = mix(accum, glassCol, mask);
       totalAlpha = max(totalAlpha, mask);
     }
   }
 
   if (uClip > 0.5) {
-    float outAlpha = max(totalAlpha, sh * 0.42 * (1.0 - totalAlpha));
+    float outAlpha = max(totalAlpha, outerShadow * 0.42 * (1.0 - totalAlpha));
     o = vec4(accum * totalAlpha, outAlpha);
     return;
   }
@@ -236,7 +256,7 @@ void main() {
   gl.linkProgram(prog);
   if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
     console.warn('liquidGlass program link error:', gl.getProgramInfoLog(prog));
-    st.textContent = FALLBACK;
+    st.textContent = FALLBACK_CSS;
     canvas.remove();
     return noop;
   }
@@ -270,6 +290,7 @@ void main() {
   gl.uniform1i(U.uTex, 0);
 
   let tex = null;
+  let liveCanvas = null;
   let imgA = 1;
   let dirty = true;
   let dead = false;
@@ -283,23 +304,53 @@ void main() {
   const rects = new Float32Array(MAX * 4);
   const rads = new Float32Array(MAX);
 
+  function uploadTextureSource(source, natW, natH) {
+    if (dead) return;
+    if (!tex) {
+      tex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      [
+        [gl.TEXTURE_MIN_FILTER, gl.LINEAR],
+        [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
+        [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
+        [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
+      ].forEach(([a, b]) => gl.texParameteri(gl.TEXTURE_2D, a, b));
+    } else {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    imgA = natW / Math.max(1, natH);
+    dirty = true;
+  }
+
   function loadImage(src) {
+    liveCanvas = null;
     if (tex) {
       gl.deleteTexture(tex);
       tex = null;
     }
     dirty = true;
+
     if (!src) {
       update();
       return;
     }
+
+    if (typeof HTMLCanvasElement !== 'undefined' && src instanceof HTMLCanvasElement) {
+      liveCanvas = src;
+      if (src.width > 0 && src.height > 0) {
+        uploadTextureSource(src, src.width, src.height);
+      }
+      update();
+      return;
+    }
+
     const im = new Image();
     im.crossOrigin = 'anonymous';
     im.onload = () => {
       if (dead) return;
       const natW = im.naturalWidth || im.width || 1600;
       const natH = im.naturalHeight || im.height || 1000;
-      // Rasterize onto an offscreen canvas so SVG/WebP images upload reliably into WebGL2
       const maxSide = 1600;
       const scale = Math.min(1, maxSide / Math.max(natW, natH));
       const tw = Math.max(1, Math.round(natW * scale));
@@ -313,21 +364,10 @@ void main() {
         ctx.drawImage(im, 0, 0, tw, th);
         source = offscreen;
       }
-
-      tex = gl.createTexture();
-      gl.bindTexture(gl.TEXTURE_2D, tex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-      [
-        [gl.TEXTURE_MIN_FILTER, gl.LINEAR],
-        [gl.TEXTURE_MAG_FILTER, gl.LINEAR],
-        [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE],
-        [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE],
-      ].forEach(([a, b]) => gl.texParameteri(gl.TEXTURE_2D, a, b));
-      imgA = natW / natH;
-      dirty = true;
+      uploadTextureSource(source, natW, natH);
       update();
     };
-    im.onerror = () => console.warn('liquidGlass: gagal memuat gambar (cek CORS/URL):', src);
+    im.onerror = () => console.warn('liquidGlass: failed to load image (check CORS/URL):', src);
     im.src = src;
   }
 
@@ -343,6 +383,7 @@ void main() {
   function frame(now) {
     raf = 0;
     if (dead || !vis || document.hidden) return;
+
     const ar = area.getBoundingClientRect();
     let n = 0;
     for (const el of area.querySelectorAll('[data-glass]')) {
@@ -362,14 +403,20 @@ void main() {
 
     L.x += (Lt.x - L.x) * 0.12;
     L.y += (Lt.y - L.y) * 0.12;
-    const anim = !reduce.matches && !tex;
+    const anim = !reduce.matches && !o.image;
     const settled = Math.abs(Lt.x - L.x) < 0.15 && Math.abs(Lt.y - L.y) < 0.15;
     const vpW = o.viewportAligned ? window.innerWidth : 0;
     const vpH = o.viewportAligned ? window.innerHeight : 0;
+
     const sig = [
       w,
       h,
       n,
+      o.rimWidth,
+      o.bend,
+      o.dispersion,
+      o.zoom,
+      o.highlight,
       o.imageOffsetY,
       ar.left.toFixed(1),
       ar.top.toFixed(1),
@@ -381,6 +428,9 @@ void main() {
     ].join();
 
     if (anim || dirty || !settled || sig !== lastSig) {
+      if (dirty && liveCanvas && liveCanvas.width > 0 && liveCanvas.height > 0) {
+        uploadTextureSource(liveCanvas, liveCanvas.width, liveCanvas.height);
+      }
       lastSig = sig;
       dirty = false;
       gl.viewport(0, 0, canvas.width, canvas.height);
@@ -402,7 +452,7 @@ void main() {
       gl.uniform1f(U.uHasImg, tex ? 1 : 0);
       gl.uniform1f(U.uImgA, imgA);
       gl.uniform1f(U.uImgOff, o.imageOffsetY || 0);
-      gl.uniform1f(U.uImgPosY, o.imagePositionY ?? 0.2);
+      gl.uniform1f(U.uImgPosY, o.imagePositionY ?? 0.5);
       gl.uniform1f(U.uClip, o.clipToGlass ? 1 : 0);
       gl.uniform1i(U.uN, n);
       gl.uniform4fv(U.uRect, rects);
@@ -470,6 +520,7 @@ void main() {
     refresh() {
       if (dead) return;
       resize();
+      dirty = true;
       update();
     },
     destroy() {

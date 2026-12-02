@@ -2,36 +2,73 @@ import { useEffect, useRef } from 'react';
 import { createLiquidGlass } from '../lib/liquidGlass';
 
 /**
- * React hook wrapping WebGL2 real-refracting liquid glass on `ref` with unmount cleanup.
+ * React hook wrapper for createLiquidGlass with automatic unmount cleanup.
  */
-export function useLiquidGlass(ref, options, enabled = true) {
+export function useLiquidGlass(ref, options = {}, enabled = true) {
   const glassRef = useRef(null);
+  const {
+    rimWidth,
+    bend,
+    dispersion,
+    zoom,
+    highlight,
+    image,
+    imageOffsetY,
+    imagePositionY,
+    viewportAligned,
+    clipToGlass,
+  } = options;
 
   useEffect(() => {
     if (!enabled || !ref.current) return undefined;
-    glassRef.current = createLiquidGlass(ref.current, options);
+
+    const glass = createLiquidGlass(ref.current, {
+      rimWidth,
+      bend,
+      dispersion,
+      zoom,
+      highlight,
+      image,
+      imageOffsetY,
+      imagePositionY,
+      viewportAligned,
+      clipToGlass,
+    });
+    glassRef.current = glass;
+
     return () => {
-      glassRef.current?.destroy();
+      glass.destroy();
       glassRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled]);
+  }, [ref, enabled]);
 
   useEffect(() => {
-    if (!enabled) return;
-    glassRef.current?.set(options);
+    if (!enabled || !glassRef.current) return;
+    glassRef.current.set({
+      rimWidth,
+      bend,
+      dispersion,
+      zoom,
+      highlight,
+      image,
+      imageOffsetY,
+      imagePositionY,
+      viewportAligned,
+      clipToGlass,
+    });
   }, [
     enabled,
-    options?.image,
-    options?.imageOffsetY,
-    options?.imagePositionY,
-    options?.viewportAligned,
-    options?.clipToGlass,
-    options?.rimWidth,
-    options?.bend,
-    options?.dispersion,
-    options?.zoom,
-    options?.highlight,
+    rimWidth,
+    bend,
+    dispersion,
+    zoom,
+    highlight,
+    image,
+    imageOffsetY,
+    imagePositionY,
+    viewportAligned,
+    clipToGlass,
   ]);
 
   return glassRef;
