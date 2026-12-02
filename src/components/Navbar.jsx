@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { createLiquidGlass } from '../lib/liquidGlass';
+import { motion } from 'framer-motion';
+import { useLiquidGlass } from '../hooks/useLiquidGlass';
 
 const navItems = [
   { name: "Home", url: "#Home" },
@@ -11,52 +11,36 @@ const navItems = [
 
 export default function Navbar({ activeSection = "Home" }) {
   const [mounted, setMounted] = useState(false);
-  const [hoveredTab, setHoveredTab] = useState(null);
   const [activeTab, setActiveTab] = useState(activeSection || "Home");
-  const [isLightMode, setIsLightMode] = useState(false);
+  const [heroBg, setHeroBg] = useState({ image: '/img10.svg', offsetY: 0 });
   const isClickingRef = useRef(false);
   const glassAreaRef = useRef(null);
-  const glassInstanceRef = useRef(null);
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
-  // Initialize WebGL2 Liquid Glass shader behind the navbar capsule
-  useEffect(() => {
-    if (!mounted || !glassAreaRef.current) return;
-
-    const instance = createLiquidGlass(glassAreaRef.current, {
+  const glassRef = useLiquidGlass(
+    glassAreaRef,
+    {
       rimWidth: 38,
       bend: 1.4,
       dispersion: 0.22,
       zoom: 1.06,
       highlight: 0.9,
+      image: heroBg.image,
+      imageOffsetY: heroBg.offsetY,
+      imagePositionY: 0.2,
+      viewportAligned: true,
       clipToGlass: true,
-      glassOpacity: 0.9,
-      theme: isLightMode ? 'light' : 'dark',
-    });
+    },
+    mounted
+  );
 
-    glassInstanceRef.current = instance;
-
-    return () => {
-      instance.destroy();
-      glassInstanceRef.current = null;
-    };
-  }, [mounted]);
-
-  // Sync light/dark glass refraction palette when scrolling across dark Hero and light Gallery/Contact sections
+  // Sync SDF shape bounds whenever active pill transitions across links
   useEffect(() => {
-    glassInstanceRef.current?.set({
-      theme: isLightMode ? 'light' : 'dark',
-      glassOpacity: isLightMode ? 0.92 : 0.88,
-    });
-  }, [isLightMode]);
-
-  // Refresh SDF shape bounds when active tab pill or hover state settles
-  useEffect(() => {
-    glassInstanceRef.current?.refresh();
-  }, [activeTab, mounted]);
+    glassRef.current?.refresh();
+  }, [activeTab, mounted, glassRef]);
 
   // Update activeTab when activeSection prop changes (from external scroll watcher)
   useEffect(() => {
@@ -72,46 +56,30 @@ export default function Navbar({ activeSection = "Home" }) {
     }
   }, [activeSection]);
 
-  // Track scroll position to adapt light/dark mode and active section
+  // Track Hero parallax image position and active section on scroll
   useEffect(() => {
     let ticking = false;
 
     const handleScroll = () => {
       ticking = false;
 
-      // Check if inside light section (Portofolio Gallery, PhotoGallery, Contact, or Footer)
-      const gallery = document.getElementById("Portofolio-Gallery");
-      const portal = document.getElementById("Portofolio");
-      const photoGallery = document.getElementById("Gallery");
-      const contact = document.getElementById("Contact");
-      const footer = document.getElementById("Footer");
-      let light = false;
-      if (gallery) {
-        const rect = gallery.getBoundingClientRect();
-        const progress = portal ? parseFloat(portal.dataset.gpProgress || "0") : 0;
-        if (progress >= 0.72 || (rect.top <= 120 && rect.bottom >= 120)) {
-          light = true;
+      // Match Hero Layer 1 (/img10.svg) parallax offset while #Home is behind navbar
+      const hero = document.getElementById("Home");
+      if (hero) {
+        const heroRect = hero.getBoundingClientRect();
+        const inHero = heroRect.bottom > 110;
+        if (inHero) {
+          const progress = Math.min(1, Math.max(0, -heroRect.top / Math.max(1, heroRect.height)));
+          const offsetY = Math.round(-0.12 * window.innerHeight * progress);
+          setHeroBg((prev) =>
+            prev.image === '/img10.svg' && prev.offsetY === offsetY
+              ? prev
+              : { image: '/img10.svg', offsetY }
+          );
+        } else {
+          setHeroBg((prev) => (prev.image === null ? prev : { image: null, offsetY: 0 }));
         }
       }
-      if (photoGallery) {
-        const pRect = photoGallery.getBoundingClientRect();
-        if (pRect.top <= 120 && pRect.bottom >= 120) {
-          light = true;
-        }
-      }
-      if (contact) {
-        const cRect = contact.getBoundingClientRect();
-        if (cRect.top <= 120 && cRect.bottom >= 120) {
-          light = true;
-        }
-      }
-      if (footer) {
-        const fRect = footer.getBoundingClientRect();
-        if (fRect.top <= 120 && fRect.bottom >= 120) {
-          light = true;
-        }
-      }
-      setIsLightMode(light);
 
       if (isClickingRef.current) return;
 
@@ -176,67 +144,43 @@ export default function Navbar({ activeSection = "Home" }) {
         initial={{ y: -20, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        onUpdate={() => glassInstanceRef.current?.refresh()}
-        onAnimationComplete={() => glassInstanceRef.current?.refresh()}
+        onUpdate={() => glassRef.current?.refresh()}
+        onAnimationComplete={() => glassRef.current?.refresh()}
         className="relative isolate pointer-events-none px-9 py-8 -my-8"
       >
         <nav
           data-glass
           aria-label="Primary Navigation"
-          className="pointer-events-auto flex items-center gap-1 sm:gap-2 py-2 px-2.5 rounded-full relative z-0"
+          className="pointer-events-auto flex items-center gap-1 sm:gap-2 py-2 px-2.5 rounded-full relative z-0 border-0 shadow-none"
           style={{ backgroundColor: "transparent" }}
         >
           {navItems.map((item) => {
             const isActive = activeTab === item.name;
-            const isHovered = hoveredTab === item.name;
 
             return (
               <a
                 key={item.name}
                 href={item.url}
                 onClick={(e) => handleClick(e, item.url, item.name)}
-                onMouseEnter={() => setHoveredTab(item.name)}
-                onMouseLeave={() => setHoveredTab(null)}
-                className={`relative cursor-pointer text-xs md:text-sm font-semibold tracking-[-0.01em] px-4 py-2 md:px-6 md:py-2 rounded-full transition-colors duration-200 select-none ${
+                className={`relative cursor-pointer text-xs md:text-sm font-semibold tracking-[-0.01em] px-4 py-2 md:px-6 md:py-2 rounded-full border-0 shadow-none transition-colors duration-200 select-none ${
                   isActive
                     ? "text-white"
-                    : isLightMode
-                    ? "text-zinc-900/70 hover:text-zinc-950"
-                    : "text-white/60 hover:text-white"
+                    : "text-white/70 hover:text-white"
                 }`}
               >
-                {/* Crystal Active Pill */}
+                {/* Second data-glass shape: refracting liquid glass active pill */}
                 {isActive && (
                   <motion.div
                     layoutId="active-nav-pill"
-                    className={`absolute inset-0 rounded-full z-0 transition-colors duration-300 ${
-                      isLightMode
-                        ? "bg-zinc-900/90 border border-white/20 shadow-[0_6px_16px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.22)]"
-                        : "bg-white/[0.14] border border-white/25 shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_4px_14px_rgba(0,0,0,0.28)]"
-                    }`}
+                    data-glass
+                    onUpdate={() => glassRef.current?.refresh()}
+                    className="absolute inset-0 rounded-full z-0 border-0 shadow-none pointer-events-none"
+                    style={{ backgroundColor: "transparent" }}
                     transition={{ type: "spring", stiffness: 320, damping: 32 }}
                   />
                 )}
 
-                {/* Text Label */}
                 <span className="relative z-10">{item.name}</span>
-
-                {/* Hover Crystal Sheen */}
-                <AnimatePresence>
-                  {isHovered && !isActive && (
-                    <motion.div
-                      initial={{ opacity: 0, scale: 0.95 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0, scale: 0.95 }}
-                      transition={{ duration: 0.15 }}
-                      className={`absolute inset-0 rounded-full z-0 ${
-                        isLightMode
-                          ? "bg-zinc-900/[0.09] border border-zinc-900/[0.08]"
-                          : "bg-white/[0.12] border border-white/20"
-                      }`}
-                    />
-                  )}
-                </AnimatePresence>
               </a>
             );
           })}
