@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
+import { createLiquidGlass } from '../lib/liquidGlass';
 
 const navItems = [
   { name: "Home", url: "#Home" },
@@ -14,10 +15,48 @@ export default function Navbar({ activeSection = "Home" }) {
   const [activeTab, setActiveTab] = useState(activeSection || "Home");
   const [isLightMode, setIsLightMode] = useState(false);
   const isClickingRef = useRef(false);
+  const glassAreaRef = useRef(null);
+  const glassInstanceRef = useRef(null);
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  // Initialize WebGL2 Liquid Glass shader behind the navbar capsule
+  useEffect(() => {
+    if (!mounted || !glassAreaRef.current) return;
+
+    const instance = createLiquidGlass(glassAreaRef.current, {
+      rimWidth: 38,
+      bend: 1.4,
+      dispersion: 0.22,
+      zoom: 1.06,
+      highlight: 0.9,
+      clipToGlass: true,
+      glassOpacity: 0.9,
+      theme: isLightMode ? 'light' : 'dark',
+    });
+
+    glassInstanceRef.current = instance;
+
+    return () => {
+      instance.destroy();
+      glassInstanceRef.current = null;
+    };
+  }, [mounted]);
+
+  // Sync light/dark glass refraction palette when scrolling across dark Hero and light Gallery/Contact sections
+  useEffect(() => {
+    glassInstanceRef.current?.set({
+      theme: isLightMode ? 'light' : 'dark',
+      glassOpacity: isLightMode ? 0.92 : 0.88,
+    });
+  }, [isLightMode]);
+
+  // Refresh SDF shape bounds when active tab pill or hover state settles
+  useEffect(() => {
+    glassInstanceRef.current?.refresh();
+  }, [activeTab, mounted]);
 
   // Update activeTab when activeSection prop changes (from external scroll watcher)
   useEffect(() => {
@@ -131,17 +170,21 @@ export default function Navbar({ activeSection = "Home" }) {
   if (!mounted) return null;
 
   return (
-    <div className="fixed top-3 md:top-5 left-0 right-0 z-[9999] pointer-events-none">
-      <div className="flex justify-center">
-        <motion.nav
-          initial={{ y: -20, opacity: 0 }}
-          animate={{ y: 0, opacity: 1 }}
-          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-          className={`pointer-events-auto flex items-center gap-1 sm:gap-2 py-1.5 px-2 rounded-full relative backdrop-blur-md transition-[background-color,box-shadow,border-color] duration-300 border ${
-            isLightMode
-              ? "bg-white/75 border-zinc-200/80 shadow-[inset_0_1px_0_rgba(255,255,255,0.95),0_12px_28px_rgba(15,23,42,0.10),0_2px_8px_rgba(15,23,42,0.05)]"
-              : "bg-slate-950/30 border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.20),0_8px_24px_rgba(0,0,0,0.25)]"
-          }`}
+    <div className="fixed top-3 md:top-5 left-0 right-0 z-[9999] pointer-events-none flex justify-center">
+      <motion.div
+        ref={glassAreaRef}
+        initial={{ y: -20, opacity: 0 }}
+        animate={{ y: 0, opacity: 1 }}
+        transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+        onUpdate={() => glassInstanceRef.current?.refresh()}
+        onAnimationComplete={() => glassInstanceRef.current?.refresh()}
+        className="relative isolate pointer-events-none px-7 py-5 -my-5"
+      >
+        <nav
+          data-glass
+          aria-label="Primary Navigation"
+          className="pointer-events-auto flex items-center gap-1 sm:gap-2 py-1.5 px-2 rounded-full relative z-0"
+          style={{ backgroundColor: "transparent" }}
         >
           {navItems.map((item) => {
             const isActive = activeTab === item.name;
@@ -158,15 +201,19 @@ export default function Navbar({ activeSection = "Home" }) {
                   isActive
                     ? "text-white"
                     : isLightMode
-                    ? "text-zinc-800 hover:text-zinc-950"
+                    ? "text-zinc-900 hover:text-zinc-950"
                     : "text-white/95 hover:text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
                 }`}
               >
-                {/* Active Solid Blue Pill */}
+                {/* Refracted Crystal Active Pill */}
                 {isActive && (
                   <motion.div
                     layoutId="active-nav-pill"
-                    className="absolute inset-0 rounded-full -z-10 bg-[#2c67ed] shadow-[0_6px_16px_rgba(44,103,237,0.35)]"
+                    className={`absolute inset-0 rounded-full z-0 transition-colors duration-300 ${
+                      isLightMode
+                        ? "bg-zinc-900/90 border border-white/20 shadow-[0_6px_16px_rgba(15,23,42,0.24),inset_0_1px_0_rgba(255,255,255,0.25)]"
+                        : "bg-white/[0.18] border border-white/35 shadow-[inset_0_1px_1px_rgba(255,255,255,0.5),0_4px_14px_rgba(0,0,0,0.24)]"
+                    }`}
                     transition={{ type: "spring", stiffness: 320, damping: 32 }}
                   />
                 )}
@@ -174,7 +221,7 @@ export default function Navbar({ activeSection = "Home" }) {
                 {/* Text Label */}
                 <span className="relative z-10">{item.name}</span>
 
-                {/* Hover Soft Backdrop */}
+                {/* Hover Crystal Sheen */}
                 <AnimatePresence>
                   {isHovered && !isActive && (
                     <motion.div
@@ -182,8 +229,10 @@ export default function Navbar({ activeSection = "Home" }) {
                       animate={{ opacity: 1, scale: 1 }}
                       exit={{ opacity: 0, scale: 0.95 }}
                       transition={{ duration: 0.15 }}
-                      className={`absolute inset-0 rounded-full -z-10 ${
-                        isLightMode ? "bg-zinc-900/[0.06]" : "bg-white/15"
+                      className={`absolute inset-0 rounded-full z-0 ${
+                        isLightMode
+                          ? "bg-zinc-900/[0.09] border border-zinc-900/[0.08]"
+                          : "bg-white/[0.12] border border-white/20"
                       }`}
                     />
                   )}
@@ -191,8 +240,8 @@ export default function Navbar({ activeSection = "Home" }) {
               </a>
             );
           })}
-        </motion.nav>
-      </div>
+        </nav>
+      </motion.div>
     </div>
   );
 }
