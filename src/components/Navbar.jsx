@@ -178,12 +178,12 @@ export default function Navbar({ activeSection = "Home" }) {
         transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
         onUpdate={() => glassInstanceRef.current?.refresh()}
         onAnimationComplete={() => glassInstanceRef.current?.refresh()}
-        className="relative isolate pointer-events-none px-7 py-5 -my-5"
+        className="relative isolate pointer-events-none px-9 py-8 -my-8"
       >
         <nav
           data-glass
           aria-label="Primary Navigation"
-          className="pointer-events-auto flex items-center gap-1 sm:gap-2 py-1.5 px-2 rounded-full relative z-0"
+          className="pointer-events-auto flex items-center gap-1 sm:gap-2 py-2 px-2.5 rounded-full relative z-0"
           style={{ backgroundColor: "transparent" }}
         >
           {navItems.map((item) => {
@@ -197,22 +197,22 @@ export default function Navbar({ activeSection = "Home" }) {
                 onClick={(e) => handleClick(e, item.url, item.name)}
                 onMouseEnter={() => setHoveredTab(item.name)}
                 onMouseLeave={() => setHoveredTab(null)}
-                className={`relative cursor-pointer text-xs md:text-sm font-bold px-4 py-2 md:px-6 md:py-2.5 rounded-full transition-colors duration-200 select-none ${
+                className={`relative cursor-pointer text-xs md:text-sm font-semibold tracking-[-0.01em] px-4 py-2 md:px-6 md:py-2 rounded-full transition-colors duration-200 select-none ${
                   isActive
                     ? "text-white"
                     : isLightMode
-                    ? "text-zinc-900 hover:text-zinc-950"
-                    : "text-white/95 hover:text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+                    ? "text-zinc-900/70 hover:text-zinc-950"
+                    : "text-white/60 hover:text-white"
                 }`}
               >
-                {/* Refracted Crystal Active Pill */}
+                {/* Crystal Active Pill */}
                 {isActive && (
                   <motion.div
                     layoutId="active-nav-pill"
                     className={`absolute inset-0 rounded-full z-0 transition-colors duration-300 ${
                       isLightMode
-                        ? "bg-zinc-900/90 border border-white/20 shadow-[0_6px_16px_rgba(15,23,42,0.24),inset_0_1px_0_rgba(255,255,255,0.25)]"
-                        : "bg-white/[0.18] border border-white/35 shadow-[inset_0_1px_1px_rgba(255,255,255,0.5),0_4px_14px_rgba(0,0,0,0.24)]"
+                        ? "bg-zinc-900/90 border border-white/20 shadow-[0_6px_16px_rgba(15,23,42,0.22),inset_0_1px_0_rgba(255,255,255,0.22)]"
+                        : "bg-white/[0.14] border border-white/25 shadow-[inset_0_1px_1px_rgba(255,255,255,0.45),0_4px_14px_rgba(0,0,0,0.28)]"
                     }`}
                     transition={{ type: "spring", stiffness: 320, damping: 32 }}
                   />
