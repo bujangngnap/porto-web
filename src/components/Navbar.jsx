@@ -318,16 +318,60 @@ export default function Navbar({ activeSection = "Home" }) {
   const [mounted, setMounted] = useState(false);
   const [activeTab, setActiveTab] = useState(activeSection || "Home");
   const [isLightBg, setIsLightBg] = useState(false);
-  const isClickingRef = useRef(false);
+  const scrollLockRef = useRef({ active: false, targetTop: 0, until: 0 });
   const navRootRef = useRef(null);
   const glassAreaRef = useRef(null);
+  const activePillRef = useRef(null);
+  const itemRefs = useRef({});
   const glassRef = useRef(null);
   const backdropCanvasRef = useRef(null);
   const svgCacheRef = useRef(new Map());
+  const springRef = useRef({
+    initialized: false,
+    x: 0,
+    w: 0,
+    tx: 0,
+    tw: 0,
+    vx: 0,
+    vw: 0,
+    lastTime: 0,
+    moving: false,
+  });
 
   useEffect(() => {
     setMounted(true);
   }, []);
+
+  // Measure target active tab position & trigger smooth spring glide
+  const updatePillTarget = (tabName, immediate = false) => {
+    const el = itemRefs.current[tabName];
+    const pill = activePillRef.current;
+    if (!el || !pill) return;
+    const tx = el.offsetLeft;
+    const tw = el.offsetWidth;
+    if (tw < 1) return;
+
+    const s = springRef.current;
+    s.tx = tx;
+    s.tw = tw;
+
+    if (immediate || !s.initialized) {
+      s.initialized = true;
+      s.x = tx;
+      s.w = tw;
+      s.vx = 0;
+      s.vw = 0;
+      s.moving = false;
+      pill.style.transform = `translate3d(${tx.toFixed(2)}px, 0, 0)`;
+      pill.style.width = `${tw.toFixed(2)}px`;
+      pill.style.opacity = '1';
+      glassRef.current?.refresh(false);
+    } else {
+      s.lastTime = performance.now();
+      s.moving = true;
+      glassRef.current?.refresh(false);
+    }
+  };
 
   // Initialize self-contained WebGL2 Liquid Glass & clean up cleanly on unmount
   useEffect(() => {
@@ -339,13 +383,82 @@ export default function Navbar({ activeSection = "Home" }) {
     const backdropCanvas = backdropCanvasRef.current;
     const range = document.createRange();
 
-    captureNavbarBackdrop(
+    let backdropDirtyUntil = performance.now() + 900;
+    let backdropNeedsCapture = true;
+
+    const initialLum = captureNavbarBackdrop(
       backdropCanvas,
       glassAreaRef.current,
       navRootRef.current,
       svgCacheRef.current,
       range
     );
+    setIsLightBg(initialLum > 0.74);
+
+    // Synchronized per-frame hook: advances pill spring & updates backdrop in the same vsync as WebGL draw
+    const onBeforeFrame = (now) => {
+      let texUpdated = false;
+      const s = springRef.current;
+      const pill = activePillRef.current;
+
+      if (s.moving && pill) {
+        const rawDt = s.lastTime ? (now - s.lastTime) / 1000 : 1 / 60;
+        const dt = Math.min(Math.max(rawDt, 0.001), 0.032);
+        s.lastTime = now;
+
+        // Critically-damped smooth spring (crisp ~400ms glide, zero harsh bounce)
+        const stiffness = 340;
+        const damping = 32;
+
+        const ax = (s.tx - s.x) * stiffness - s.vx * damping;
+        const aw = (s.tw - s.w) * stiffness - s.vw * damping;
+        s.vx += ax * dt;
+        s.vw += aw * dt;
+        s.x += s.vx * dt;
+        s.w += s.vw * dt;
+
+        const settled =
+          Math.abs(s.tx - s.x) < 0.25 &&
+          Math.abs(s.tw - s.w) < 0.25 &&
+          Math.abs(s.vx) < 0.8 &&
+          Math.abs(s.vw) < 0.8;
+
+        if (settled) {
+          s.x = s.tx;
+          s.w = s.tw;
+          s.vx = 0;
+          s.vw = 0;
+          s.moving = false;
+        }
+
+        pill.style.transform = `translate3d(${s.x.toFixed(2)}px, 0, 0)`;
+        pill.style.width = `${Math.max(1, s.w).toFixed(2)}px`;
+        pill.style.opacity = '1';
+
+        if (s.moving) {
+          // Keep WebGL loop ticking smoothly until spring settles
+          glassRef.current?.refresh(false);
+        }
+      }
+
+      if (backdropNeedsCapture || now < backdropDirtyUntil) {
+        backdropNeedsCapture = false;
+        const lum = captureNavbarBackdrop(
+          backdropCanvas,
+          glassAreaRef.current,
+          navRootRef.current,
+          svgCacheRef.current,
+          range
+        );
+        setIsLightBg((prev) => (prev ? lum >= 0.62 : lum > 0.74));
+        texUpdated = true;
+        if (now < backdropDirtyUntil) {
+          glassRef.current?.refresh(true);
+        }
+      }
+
+      return texUpdated;
+    };
 
     const glass = createLiquidGlass(glassAreaRef.current, {
       rimWidth: 38,
@@ -355,87 +468,86 @@ export default function Navbar({ activeSection = "Home" }) {
       highlight: 0.9,
       image: backdropCanvas,
       clipToGlass: true,
+      onBeforeFrame,
     });
     glassRef.current = glass;
 
-    let rafId = 0;
-    let settleUntil = performance.now() + 900;
+    // Position pill immediately on first layout
+    updatePillTarget(activeTab, true);
 
-    const syncBackdrop = () => {
-      if (!glassAreaRef.current || !glassRef.current) return;
-      const lum = captureNavbarBackdrop(
-        backdropCanvas,
-        glassAreaRef.current,
-        navRootRef.current,
-        svgCacheRef.current,
-        range
-      );
-      setIsLightBg((prev) => (prev ? lum >= 0.62 : lum > 0.74));
-      glassRef.current.refresh();
+    const onScroll = () => {
+      backdropNeedsCapture = true;
+      backdropDirtyUntil = Math.max(backdropDirtyUntil, performance.now() + 240);
+      glassRef.current?.refresh(true);
     };
 
-    const tickSettle = () => {
-      rafId = 0;
-      syncBackdrop();
-      if (performance.now() < settleUntil) {
-        rafId = window.requestAnimationFrame(tickSettle);
-      }
+    const onResize = () => {
+      updatePillTarget(activeTab, true);
+      backdropNeedsCapture = true;
+      backdropDirtyUntil = Math.max(backdropDirtyUntil, performance.now() + 240);
+      glassRef.current?.refresh(true);
     };
 
-    const scheduleSync = (durationMs = 260) => {
-      settleUntil = Math.max(settleUntil, performance.now() + durationMs);
-      if (!rafId) {
-        rafId = window.requestAnimationFrame(tickSettle);
-      }
+    const onLoad = () => {
+      backdropNeedsCapture = true;
+      backdropDirtyUntil = Math.max(backdropDirtyUntil, performance.now() + 200);
+      glassRef.current?.refresh(true);
     };
 
-    const onScrollOrResize = () => scheduleSync(220);
-
-    // Run initial settle frames for Hero kinetic typography entrance & SVG image decode
-    rafId = window.requestAnimationFrame(tickSettle);
-    window.addEventListener('scroll', onScrollOrResize, { passive: true });
-    window.addEventListener('resize', onScrollOrResize, { passive: true });
-
-    const imgLoadHandler = () => scheduleSync(120);
-    window.addEventListener('load', imgLoadHandler);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
+    window.addEventListener('load', onLoad);
+    glass.refresh(true);
 
     return () => {
-      if (rafId) window.cancelAnimationFrame(rafId);
-      window.removeEventListener('scroll', onScrollOrResize);
-      window.removeEventListener('resize', onScrollOrResize);
-      window.removeEventListener('load', imgLoadHandler);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('load', onLoad);
       range.detach();
       glass.destroy();
       glassRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mounted]);
 
-  // Sync SDF shape bounds whenever active pill transitions across links
+  // Glide pill smoothly whenever activeTab changes
   useEffect(() => {
-    glassRef.current?.refresh();
+    if (!mounted) return;
+    updatePillTarget(activeTab, false);
   }, [activeTab, mounted]);
 
   // Update activeTab when activeSection prop changes
   useEffect(() => {
-    if (!isClickingRef.current) {
-      const match = navItems.find(
-        (item) =>
-          item.name.toLowerCase() === activeSection.toLowerCase() ||
-          (item.name === "Portfolio" && activeSection.toLowerCase() === "portofolio")
-      );
-      if (match) {
-        setActiveTab(match.name);
-      }
+    if (scrollLockRef.current.active && performance.now() < scrollLockRef.current.until) return;
+    const match = navItems.find(
+      (item) =>
+        item.name.toLowerCase() === activeSection.toLowerCase() ||
+        (item.name === "Portfolio" && activeSection.toLowerCase() === "portofolio")
+    );
+    if (match) {
+      setActiveTab(match.name);
     }
   }, [activeSection]);
 
-  // Track active section on scroll
+  // Track active section on scroll & unlock click-scroll smoothly when user intervenes
   useEffect(() => {
     let ticking = false;
 
+    const releaseLockOnManualInput = () => {
+      scrollLockRef.current.active = false;
+    };
+
     const handleScroll = () => {
       ticking = false;
-      if (isClickingRef.current) return;
+
+      if (scrollLockRef.current.active) {
+        const reached = Math.abs(window.scrollY - scrollLockRef.current.targetTop) <= 8;
+        if (reached || performance.now() >= scrollLockRef.current.until) {
+          scrollLockRef.current.active = false;
+        } else {
+          return;
+        }
+      }
 
       const triggerY = window.innerHeight * 0.38;
       let current = navItems[0].name;
@@ -458,10 +570,14 @@ export default function Navbar({ activeSection = "Home" }) {
     };
 
     window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("wheel", releaseLockOnManualInput, { passive: true });
+    window.addEventListener("touchstart", releaseLockOnManualInput, { passive: true });
     handleScroll();
 
     return () => {
       window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("wheel", releaseLockOnManualInput);
+      window.removeEventListener("touchstart", releaseLockOnManualInput);
     };
   }, []);
 
@@ -469,21 +585,21 @@ export default function Navbar({ activeSection = "Home" }) {
     e.preventDefault();
     const target = document.querySelector(url);
     if (target) {
-      isClickingRef.current = true;
-      setActiveTab(name);
-
       const offset = url === "#Portofolio" || url === "#Home" ? 0 : 60;
       const top = Math.max(0, target.getBoundingClientRect().top + window.scrollY - offset);
 
+      scrollLockRef.current = {
+        active: true,
+        targetTop: top,
+        until: performance.now() + 1350,
+      };
+      setActiveTab(name);
+
       if (window.lenis) {
-        window.lenis.scrollTo(top, { duration: 0.9 });
+        window.lenis.scrollTo(top, { duration: 1.05 });
       } else {
         window.scrollTo({ top, behavior: "smooth" });
       }
-
-      setTimeout(() => {
-        isClickingRef.current = false;
-      }, 1000);
     }
   };
 
@@ -499,8 +615,8 @@ export default function Navbar({ activeSection = "Home" }) {
         initial={{ y: -20, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
         transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        onUpdate={() => glassRef.current?.refresh()}
-        onAnimationComplete={() => glassRef.current?.refresh()}
+        onUpdate={() => glassRef.current?.refresh(false)}
+        onAnimationComplete={() => glassRef.current?.refresh(true)}
         className="relative isolate pointer-events-none px-14 py-14 -my-14"
       >
         <nav
@@ -509,6 +625,15 @@ export default function Navbar({ activeSection = "Home" }) {
           className="pointer-events-auto flex items-center gap-1 sm:gap-2 py-2 px-2.5 rounded-full relative z-0 border-0 shadow-none"
           style={{ backgroundColor: "transparent" }}
         >
+          {/* Single persistent data-glass active pill gliding on a 60/120fps spring */}
+          <div
+            ref={activePillRef}
+            data-glass
+            aria-hidden="true"
+            className="absolute top-2 bottom-2 left-0 rounded-full z-0 border-0 shadow-none pointer-events-none will-change-transform"
+            style={{ backgroundColor: "transparent", width: 0, opacity: 0 }}
+          />
+
           {navItems.map((item) => {
             const isActive = activeTab === item.name;
             const linkColorClass = isLightBg
@@ -522,21 +647,13 @@ export default function Navbar({ activeSection = "Home" }) {
             return (
               <a
                 key={item.name}
+                ref={(el) => {
+                  itemRefs.current[item.name] = el;
+                }}
                 href={item.url}
                 onClick={(e) => handleClick(e, item.url, item.name)}
-                className={`relative cursor-pointer text-xs md:text-sm font-semibold tracking-[-0.01em] px-4 py-2 md:px-6 md:py-2 rounded-full border-0 shadow-none transition-colors duration-200 select-none ${linkColorClass}`}
+                className={`relative z-10 cursor-pointer text-xs md:text-sm font-semibold tracking-[-0.01em] px-4 py-2 md:px-6 md:py-2 rounded-full border-0 shadow-none transition-colors duration-300 ease-out select-none ${linkColorClass}`}
               >
-                {isActive && (
-                  <motion.div
-                    layoutId="active-nav-pill"
-                    data-glass
-                    onUpdate={() => glassRef.current?.refresh()}
-                    className="absolute inset-0 rounded-full z-0 border-0 shadow-none pointer-events-none"
-                    style={{ backgroundColor: "transparent" }}
-                    transition={{ type: "spring", stiffness: 320, damping: 32 }}
-                  />
-                )}
-
                 <span className="relative z-10">{item.name}</span>
               </a>
             );

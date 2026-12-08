@@ -291,6 +291,7 @@ void main() {
 
   let tex = null;
   let liveCanvas = null;
+  let texDirty = false;
   let imgA = 1;
   let dirty = true;
   let dead = false;
@@ -373,16 +374,29 @@ void main() {
 
   function resize() {
     const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    w = Math.max(area.clientWidth, 1);
-    h = Math.max(area.clientHeight, 1);
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
-    dirty = true;
+    const nextW = Math.max(area.clientWidth, 1);
+    const nextH = Math.max(area.clientHeight, 1);
+    const nextCW = Math.round(nextW * dpr);
+    const nextCH = Math.round(nextH * dpr);
+    w = nextW;
+    h = nextH;
+    if (canvas.width !== nextCW || canvas.height !== nextCH) {
+      canvas.width = nextCW;
+      canvas.height = nextCH;
+      dirty = true;
+    }
   }
 
   function frame(now) {
     raf = 0;
     if (dead || !vis || document.hidden) return;
+    if (typeof o.onBeforeFrame === 'function') {
+      const updated = o.onBeforeFrame(now);
+      if (updated) {
+        texDirty = true;
+        dirty = true;
+      }
+    }
 
     const ar = area.getBoundingClientRect();
     let n = 0;
@@ -401,8 +415,8 @@ void main() {
       rads[n++] = rad;
     }
 
-    L.x += (Lt.x - L.x) * 0.12;
-    L.y += (Lt.y - L.y) * 0.12;
+    L.x += (Lt.x - L.x) * 0.14;
+    L.y += (Lt.y - L.y) * 0.14;
     const anim = !reduce.matches && !o.image;
     const settled = Math.abs(Lt.x - L.x) < 0.15 && Math.abs(Lt.y - L.y) < 0.15;
     const vpW = o.viewportAligned ? window.innerWidth : 0;
@@ -427,9 +441,10 @@ void main() {
       L.y.toFixed(1),
     ].join();
 
-    if (anim || dirty || !settled || sig !== lastSig) {
-      if (dirty && liveCanvas && liveCanvas.width > 0 && liveCanvas.height > 0) {
+    if (anim || dirty || texDirty || !settled || sig !== lastSig) {
+      if (texDirty && liveCanvas && liveCanvas.width > 0 && liveCanvas.height > 0) {
         uploadTextureSource(liveCanvas, liveCanvas.width, liveCanvas.height);
+        texDirty = false;
       }
       lastSig = sig;
       dirty = false;
@@ -464,7 +479,7 @@ void main() {
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
 
-    if (anim || !settled || dirty) {
+    if (!raf && (anim || !settled || dirty || texDirty)) {
       raf = window.requestAnimationFrame(frame);
     }
   }
@@ -517,9 +532,10 @@ void main() {
       dirty = true;
       update();
     },
-    refresh() {
+    refresh(uploadSource = false) {
       if (dead) return;
       resize();
+      if (uploadSource) texDirty = true;
       dirty = true;
       update();
     },
