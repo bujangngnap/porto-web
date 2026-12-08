@@ -298,16 +298,20 @@ function captureNavbarBackdrop(canvas, areaEl, navRootEl, svgCache, range) {
     ops[i].draw();
   }
 
-  // Sample average luminance behind the navbar pill so nav link color stays high-contrast
-  let lumSum = 0;
-  const samples = 5;
-  const sy = Math.floor(ch * 0.5);
-  for (let i = 0; i < samples; i++) {
-    const sx = Math.min(cw - 1, Math.max(0, Math.round(cw * (0.2 + i * 0.15))));
-    const px = ctx.getImageData(sx, sy, 1, 1).data;
-    lumSum += (0.2126 * px[0] + 0.7152 * px[1] + 0.0722 * px[2]) / 255;
+  // Detect underlying section theme luminance (avoids flipping on single white Hero letters)
+  const hitEls = document.elementsFromPoint(ar.left + ar.width * 0.5, ar.top + ar.height * 0.5);
+  for (const hitEl of hitEls) {
+    if (!hitEl || hitEl === navRootEl || navRootEl?.contains(hitEl)) continue;
+    const hcs = window.getComputedStyle(hitEl);
+    const bgA = parseAlpha(hcs.backgroundColor);
+    if (bgA > 0.5) {
+      const m = hcs.backgroundColor.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/i);
+      if (m) {
+        return (0.2126 * Number(m[1]) + 0.7152 * Number(m[2]) + 0.0722 * Number(m[3])) / 255;
+      }
+    }
   }
-  return lumSum / samples;
+  return 0.1;
 }
 
 export default function Navbar({ activeSection = "Home" }) {
