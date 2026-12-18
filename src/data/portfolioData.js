@@ -541,7 +541,7 @@ export const portfolioData = {
       name: "YouTube",
       displayName: "YouTube",
       subText: "Konten Tech & Kreatif",
-      url: "https://youtube.com/@hambamu24434?si=bdQtOHHvbrrYPWVA",
+      url: "https://youtube.com/@plussatuchannel1?si=6cAb7sM5iTHmlyAy",
       color: "from-red-600 to-rose-600",
       type: "youtube"
     }

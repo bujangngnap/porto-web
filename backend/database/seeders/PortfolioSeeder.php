@@ -440,7 +440,7 @@ class PortfolioSeeder extends Seeder
             SocialLink::create([
                 'display_name' => 'YouTube',
                 'sub_text' => 'Konten Tech & Kreatif',
-                'url' => 'https://youtube.com/@hambamu24434?si=bdQtOHHvbrrYPWVA',
+                'url' => 'https://youtube.com/@plussatuchannel1?si=6cAb7sM5iTHmlyAy',
                 'type' => 'youtube',
                 'sort_order' => 4,
             ]);
