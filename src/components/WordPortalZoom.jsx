@@ -182,10 +182,10 @@ export default function WordPortalZoom({
       const scaleY = (stageHeight * 0.36) / boundingBox.height;
       baseScale = Math.min(scaleX, scaleY);
 
-      targetZoomScale = holeTarget ? Math.max(baseScale, Math.hypot(stageWidth, stageHeight) / (holeTarget.radius * 1.35)) : baseScale * 40;
+      targetZoomScale = holeTarget ? Math.max(baseScale, Math.hypot(stageWidth, stageHeight) / (holeTarget.radius * 1.1)) : baseScale * 40;
 
       const viewportH = stageHeight;
-      totalScrollDist = (scrollLength - 1) * viewportH;
+      totalScrollDist = Math.max(1, (scrollLength - 1) * viewportH);
       root.style.setProperty("--gp-length", String(scrollLength));
       root.style.setProperty("--gp-height", `${viewportH}px`);
       root.dataset.gpReady = "true";
@@ -256,12 +256,18 @@ export default function WordPortalZoom({
     updateGeometry();
     onScroll();
 
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(handleResize) : null;
+    ro?.observe(pin);
+
     window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", handleResize);
+    window.visualViewport?.addEventListener("resize", handleResize);
 
     return () => {
+      ro?.disconnect();
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", handleResize);
+      window.visualViewport?.removeEventListener("resize", handleResize);
       if (rafId) cancelAnimationFrame(rafId);
     };
   }, [cleanWord, scrollLength, fontFamily, fontWeight, clipId]);
